@@ -6,8 +6,12 @@ import { LectorDeSobres, armarMensajeChunk, armarMensajeJson } from '../comparti
 import { generarId } from '../compartido/alias'
 import { TAMANO_CHUNK, TIEMPO_ESPERA_RESPUESTA_MS, TIEMPO_INACTIVIDAD_MS } from '../config/constantes'
 import { MedidorProgreso } from './progreso'
+import { Corte, avisarYCerrar } from './corte'
+import { ErrorConAviso, errorConCodigo, motivoDeError } from './errores'
 
 type Socket = ReturnType<typeof TcpSocket.createConnection>
+
+const TIEMPO_CONEXION_MS = 8000
 
 export interface ArchivoElegido {
   uri: string
@@ -26,6 +30,8 @@ interface DatosEnvio {
 
 // Envía VARIOS archivos por UNA sola conexión, con UNA sola oferta.
 // Devuelve las uris que llegaron completas (para no reenviarlas si se reintenta).
+// Si se corta el Wi-Fi o hay un error, la subida se detiene en el acto y cada archivo
+// pendiente queda en 'error' con el motivo (que la pantalla muestra en una alerta).
 export async function enviarLote({ archivos, destino, remitente, alProgreso }: DatosEnvio): Promise<Set<string>> {
   const idLote = generarId()
   const completados = new Set<string>()
@@ -54,111 +60,157 @@ export async function enviarLote({ archivos, destino, remitente, alProgreso }: D
     archivos: conId.map(({ id, nombre, tamano, tipoMime }) => ({ id, nombre, tamano, tipoMime }))
   }
 
+  const corte = new Corte()
   let socket: Socket | null = null
   try {
     conId.forEach((a) => a.medidor.terminar('esperando'))
-    socket = await conectar(destino)
-    socket.write(armarMensajeJson({ tipo: 'oferta', datos: oferta }))
+    socket = await corte.esperar(conectar(destino))
+    const s = socket
+
+    // Desde que hay conexión vigilamos el Wi-Fi: si se cae, se corta todo al instante con un mensaje claro
+    corte.vigilarWifi(() => avisarYCerrar(s, 'Al otro dispositivo se le cortó el Wi-Fi'))
+
+    const respuesta = escucharAlReceptor(s, corte)
+    s.write(armarMensajeJson({ tipo: 'oferta', datos: oferta }))
 
     // HANDSHAKE: no mandamos ni un byte hasta que el otro acepte.
-    const respuesta = await esperarRespuesta(socket)
-    const aceptados = new Set(respuesta.idsAceptados)
+    const { idsAceptados, motivo } = await corte.esperar(respuesta)
+    const aceptados = new Set(idsAceptados)
 
     // Desde acá los datos tienen que fluir: si pasan 10 s sin actividad, la conexión se cortó
-    const conexion = socket
-    conexion.setTimeout(TIEMPO_INACTIVIDAD_MS)
-    conexion.once('timeout', () => conexion.destroy())
+    s.setTimeout(TIEMPO_INACTIVIDAD_MS)
 
     for (const archivo of conId) {
       if (!aceptados.has(archivo.id)) {
-        archivo.medidor.terminar('rechazado', respuesta.motivo ?? 'No aceptado')
+        archivo.medidor.terminar('rechazado', motivo ?? 'No aceptado')
         completados.add(archivo.uri) // no aceptado = no hay que reintentarlo
         continue
       }
-      socket.write(armarMensajeJson({ tipo: 'inicio-archivo', datos: { id: archivo.id } }))
-      await enviarPorChunks(socket, archivo.uri, archivo.medidor)
-      socket.write(armarMensajeJson({ tipo: 'fin-archivo', datos: { id: archivo.id } }))
+      s.write(armarMensajeJson({ tipo: 'inicio-archivo', datos: { id: archivo.id } }))
+      await enviarPorChunks(s, archivo.uri, archivo.medidor, corte)
+      s.write(armarMensajeJson({ tipo: 'fin-archivo', datos: { id: archivo.id } }))
       archivo.medidor.terminar('completado')
       completados.add(archivo.uri)
     }
 
-    socket.write(armarMensajeJson({ tipo: 'fin-lote', datos: { idLote } }))
-    socket.end()
+    // Marcamos "terminado" ANTES de cerrar: el cierre normal ya no es un error
+    corte.marcarTerminado()
+    s.end(armarMensajeJson({ tipo: 'fin-lote', datos: { idLote } }))
   } catch (error) {
-    conId.forEach((a) => a.medidor.terminarSiSigueAbierto('error', (error as Error).message))
-    socket?.destroy()
+    if (corte.activo) {
+      // El problema nació ACÁ (no se pudo leer el archivo, no respondieron a tiempo…):
+      // se lo contamos al otro para que no quede con un archivo a medias sin saber por qué.
+      const motivo = motivoDeError(error)
+      corte.cortar(motivo, 'error')
+      avisarYCerrar(socket, error instanceof ErrorConAviso ? error.paraElOtro : `Falló el envío del otro lado: ${motivo}`)
+    }
+    // Los que no llegaron a completarse quedan en error (o cancelados), con el motivo real
+    conId.forEach((a) => a.medidor.terminarSiSigueAbierto(corte.tipo, corte.motivo ?? undefined))
   }
   return completados
 }
 
 function conectar(destino: Dispositivo): Promise<Socket> {
   return new Promise((resolve, reject) => {
-    const socket = TcpSocket.createConnection({ host: destino.ip, port: destino.puertoTcp }, () => resolve(socket))
-    socket.once('error', () => reject(new Error(`No se pudo conectar con ${destino.alias}`)))
+    const socket = TcpSocket.createConnection({ host: destino.ip, port: destino.puertoTcp }, () => {
+      clearTimeout(limite)
+      socket.setKeepAlive(true, 3000) // detecta la conexión muerta aunque no se esté mandando nada
+      resolve(socket)
+    })
+    // Si el otro está apagado, connect puede quedar colgado mucho tiempo
+    const limite = setTimeout(() => {
+      socket.destroy()
+      reject(new Error(`No se pudo conectar con ${destino.alias}: ${motivoDeError(errorConCodigo('EHOSTUNREACH'))}`))
+    }, TIEMPO_CONEXION_MS)
+    socket.once('error', (error) => {
+      clearTimeout(limite)
+      reject(new Error(`No se pudo conectar con ${destino.alias}: ${motivoDeError(error)}`))
+    })
   })
 }
 
-function esperarRespuesta(socket: Socket): Promise<RespuestaLote> {
+// Escucha al receptor durante TODA la conexión (no solo en el handshake):
+// así nos enteramos si cancela o falla a mitad de camino, y por qué.
+function escucharAlReceptor(socket: Socket, corte: Corte): Promise<RespuestaLote> {
   return new Promise((resolve, reject) => {
-    const limite = setTimeout(() => reject(new Error('El otro dispositivo no respondió')), TIEMPO_ESPERA_RESPUESTA_MS)
+    const limite = setTimeout(
+      () => reject(new ErrorConAviso('El otro dispositivo no respondió a tiempo', 'Se agotó el tiempo para responder la solicitud')),
+      TIEMPO_ESPERA_RESPUESTA_MS
+    )
 
     const lector = new LectorDeSobres({
       alRecibirJson: (mensaje) => {
-        if (mensaje.tipo !== 'respuesta') return
-        clearTimeout(limite)
-        socket.off('data', alRecibir)
-        resolve(mensaje.datos)
+        if (mensaje.tipo === 'respuesta') {
+          clearTimeout(limite)
+          resolve(mensaje.datos)
+        }
+        if (mensaje.tipo === 'cancelar') {
+          clearTimeout(limite)
+          corte.cortar(mensaje.datos.motivo, mensaje.datos.esError ? 'error' : 'cancelado')
+          socket.destroy()
+        }
       },
       alRecibirChunk: () => {}
     })
-    const alRecibir = (datos: Buffer | string) => lector.agregar(Buffer.from(datos))
 
-    socket.on('data', alRecibir)
-    socket.once('close', () => {
+    socket.on('data', (datos) => {
+      try {
+        lector.agregar(typeof datos === 'string' ? Buffer.from(datos) : Buffer.from(datos as Uint8Array))
+      } catch {
+        corte.ultimoError = new Error('Llegaron datos dañados del otro dispositivo')
+        socket.destroy()
+      }
+    })
+    socket.on('error', (error) => {
+      corte.ultimoError = error // se informa en 'close', que siempre viene después
+    })
+    socket.on('timeout', () => {
+      corte.ultimoError = errorConCodigo('ETIMEDOUT')
+      socket.destroy()
+    })
+    socket.on('close', () => {
       clearTimeout(limite)
-      reject(new Error('Se cerró la conexión antes de responder'))
+      corte.cortarPorRed() // si ya había un motivo (Wi-Fi caído, cancelación) o terminó bien, no hace nada
     })
   })
 }
 
 // CHUNKING: abrimos el archivo y leemos de a 64KB con readBytes().
 // Nunca cargamos el archivo entero en memoria, pese lo que pese.
-async function enviarPorChunks(socket: Socket, uri: string, medidor: MedidorProgreso): Promise<void> {
-  const lectura = new File(uri).open()
-  let seCorto = false
-  const alCerrar = () => { seCorto = true }
-  socket.once('close', alCerrar)
+async function enviarPorChunks(socket: Socket, uri: string, medidor: MedidorProgreso, corte: Corte): Promise<void> {
+  let lectura: ReturnType<File['open']>
+  try {
+    lectura = new File(uri).open()
+  } catch (error) {
+    throw new ErrorConAviso(`No se pudo abrir el archivo: ${motivoDeError(error)}`, 'El otro dispositivo no pudo abrir el archivo')
+  }
 
   try {
     while (true) {
-      if (seCorto) throw new Error('Se perdió la conexión. Podés reintentar.')
+      // Se cortó el Wi-Fi, el receptor canceló o se cerró la conexión: dejamos de subir YA
+      if (!corte.activo) throw new Error(corte.motivo ?? 'Transferencia cortada')
 
-      const bytes = lectura.readBytes(TAMANO_CHUNK)
+      let bytes: Uint8Array
+      try {
+        bytes = lectura.readBytes(TAMANO_CHUNK)
+      } catch (error) {
+        const motivo = motivoDeError(error)
+        throw new ErrorConAviso(`No se pudo leer el archivo: ${motivo}`, `El otro dispositivo no pudo leer el archivo: ${motivo}`)
+      }
       if (bytes.length === 0) break
 
       const hayLugar = socket.write(armarMensajeChunk(Buffer.from(bytes)))
       medidor.sumar(bytes.length)
 
-      // Backpressure: si el buffer del socket está lleno, esperamos 'drain'.
+      // Backpressure: si el buffer del socket está lleno, esperamos 'drain'
+      // (si mientras tanto se corta, corte.esperar sale con error).
       // Si no, cedemos un instante al hilo de JS para que la UI no se trabe.
-      if (!hayLugar) await esperarDrain(socket)
+      if (!hayLugar) await corte.esperar(new Promise<void>((r) => socket.once('drain', () => r())))
       else await new Promise((r) => setTimeout(r, 0))
     }
   } finally {
-    socket.off('close', alCerrar)
     lectura.close()
   }
-}
-
-function esperarDrain(socket: Socket): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const alCerrar = () => reject(new Error('Se perdió la conexión. Podés reintentar.'))
-    socket.once('close', alCerrar)
-    socket.once('drain', () => {
-      socket.off('close', alCerrar)
-      resolve()
-    })
-  })
 }
 
 // Peso real del archivo en bytes, o null si ya no existe

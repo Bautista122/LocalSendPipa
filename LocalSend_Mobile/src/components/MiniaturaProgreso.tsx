@@ -14,7 +14,8 @@ const ESTADOS: Record<EstadoTransferencia, { texto: string; icono?: LucideIcon; 
   recibiendo: { texto: 'Recibiendo' },
   completado: { texto: 'Listo', icono: CircleCheck, color: 'text-primary' },
   rechazado: { texto: 'No aceptado', icono: CircleX, color: 'text-muted-foreground' },
-  error: { texto: 'Error', icono: CircleX, color: 'text-destructive' }
+  cancelado: { texto: 'Cancelado', icono: CircleX, color: 'text-muted-foreground' },
+  error: { texto: 'Interrumpido', icono: CircleX, color: 'text-destructive' }
 }
 
 interface Props {

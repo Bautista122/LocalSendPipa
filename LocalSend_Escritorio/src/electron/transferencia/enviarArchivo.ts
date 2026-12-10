@@ -57,6 +57,8 @@ export async function enviarLote({ rutas, destino, remitente, alProgreso }: Dato
     socket = await corte.esperar(conexion)
     const s = socket
     corte.ipLocal = s.localAddress
+    // Si se cae nuestra red a mitad de camino, la subida se corta enseguida (sin esperar el timeout)
+    corte.vigilarRed(() => avisarYCerrar(s, `A ${remitente.alias} se le desconectó la red`, true))
 
     const respuesta = escucharAlReceptor(s, corte)
     s.write(armarMensajeJson({ tipo: 'oferta', datos: oferta }))
@@ -67,7 +69,7 @@ export async function enviarLote({ rutas, destino, remitente, alProgreso }: Dato
 
     if (aceptados.size === 0) {
       archivos.forEach((a) => a.medidor.terminar('rechazado', motivo ?? 'No aceptado'))
-      corte.terminado = true
+      corte.marcarTerminado()
       s.end()
       return
     }
@@ -87,7 +89,7 @@ export async function enviarLote({ rutas, destino, remitente, alProgreso }: Dato
     }
 
     // Marcamos "terminado" ANTES de cerrar: el cierre normal ya no es un error
-    corte.terminado = true
+    corte.marcarTerminado()
     s.end(armarMensajeJson({ tipo: 'fin-lote', datos: { idLote } }))
   } catch (error) {
     if (corte.activo) {

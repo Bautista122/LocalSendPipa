@@ -7,6 +7,10 @@ export type TipoCorte = 'cancelado' | 'error'
 
 // Cuánto esperamos a que el aviso de "cancelar" salga por la red antes de cortar a la fuerza
 const ESPERA_CIERRE_MS = 2000
+// Cada cuánto revisamos si la placa de red sigue teniendo IP durante una transferencia
+const INTERVALO_VIGILANCIA_RED_MS = 1000
+
+export const MENSAJE_SIN_RED = 'Se desconectó tu red (cable de red o Wi-Fi). La transferencia se detuvo: revisá la conexión y volvé a intentar.'
 
 // Lleva la cuenta de POR QUÉ se terminó una conexión.
 // La primera causa gana: si el usuario canceló, el cierre del socket que viene
@@ -21,6 +25,7 @@ export class Corte {
   // Se rechaza en cuanto hay un corte: sirve para destrabar cualquier "await"
   readonly promesa: Promise<never>
   private rechazar: (error: Error) => void = () => {}
+  private vigilancia: NodeJS.Timeout | null = null
 
   constructor() {
     this.promesa = new Promise<never>((_, reject) => {
@@ -37,7 +42,35 @@ export class Corte {
     if (!this.activo) return
     this.motivo = motivo
     this.tipo = tipo
+    this.dejarDeVigilar()
     this.rechazar(new Error(motivo))
+  }
+
+  marcarTerminado(): void {
+    this.terminado = true
+    this.dejarDeVigilar()
+  }
+
+  // Si se corta el Wi-Fi (o se saca el cable), TCP puede tardar en darse cuenta:
+  // mientras dure la transferencia revisamos cada segundo que nuestra IP siga existiendo
+  // y, si desaparece, cortamos al instante con un mensaje claro.
+  vigilarRed(alPerderla: () => void): void {
+    if (this.vigilancia || !this.ipLocal || !this.activo) return
+    const ip = this.ipLocal
+    // 127.0.0.1 (enviarte algo a vos mismo) no depende de ninguna red
+    if (/^(::ffff:)?127\./.test(ip) || ip === '::1') return
+    this.vigilancia = setInterval(() => {
+      if (!this.activo) return this.dejarDeVigilar()
+      if (existeIpLocal(ip)) return
+      this.cortar(MENSAJE_SIN_RED, 'error')
+      alPerderla()
+    }, INTERVALO_VIGILANCIA_RED_MS)
+    this.vigilancia.unref()
+  }
+
+  private dejarDeVigilar(): void {
+    if (this.vigilancia) clearInterval(this.vigilancia)
+    this.vigilancia = null
   }
 
   // El socket se cerró sin que nadie avisara: averiguamos de qué lado fue el problema
@@ -52,7 +85,7 @@ export class Corte {
 
   private diagnosticar(): string {
     if (this.ipLocal && !existeIpLocal(this.ipLocal)) {
-      return 'Se desconectó tu red (cable de red o Wi-Fi). Revisá la conexión y volvé a intentar.'
+      return MENSAJE_SIN_RED
     }
     if (this.ultimoError) return motivoDeError(this.ultimoError)
     return 'El otro dispositivo cerró la conexión de golpe (¿se cerró la app o perdió la red?)'

@@ -6,7 +6,7 @@ import { LectorDeSobres, armarMensajeJson, type MensajeControl } from '../../com
 import { resolverConflicto, rutaDestinoSegura, yaExiste } from '../archivos/resolverConflicto'
 import { MedidorProgreso } from './progreso'
 import { TIEMPO_INACTIVIDAD_MS } from '../config/constantes'
-import { Corte, avisarYCerrar, type TipoCorte } from './corte'
+import { Corte, MENSAJE_SIN_RED, avisarYCerrar, type TipoCorte } from './corte'
 import { errorConCodigo, motivoDeError } from './errores'
 import { registrarLote } from './activas'
 
@@ -64,6 +64,13 @@ export function atenderConexion(socket: net.Socket, opciones: OpcionesRecepcion)
     socket.destroy()
   })
   socket.on('close', () => alCerrarse())
+
+  // Si se cae NUESTRA red, cortamos enseguida: el archivo a medias se borra y aparece la alerta
+  corte.vigilarRed(() => {
+    if (esperandoDecision) avisarOfertaCancelada(corte.tipo, corte.motivo ?? MENSAJE_SIN_RED)
+    descartarActual(corte.tipo, corte.motivo ?? MENSAJE_SIN_RED)
+    avisarYCerrar(socket, 'Al otro dispositivo se le desconectó la red', true)
+  })
 
   function procesarControl(mensaje: MensajeControl): void {
     if (!corte.activo) return // después de cancelar, lo que siga llegando se ignora
@@ -179,7 +186,7 @@ export function atenderConexion(socket: net.Socket, opciones: OpcionesRecepcion)
   }
 
   function terminarLote(): void {
-    corte.terminado = true
+    corte.marcarTerminado()
     socket.end()
   }
 
@@ -189,7 +196,7 @@ export function atenderConexion(socket: net.Socket, opciones: OpcionesRecepcion)
     const mensaje = armarMensajeJson({ tipo: 'respuesta', datos: { idLote: oferta.idLote, idsAceptados, motivo } })
 
     if (idsAceptados.length === 0) {
-      corte.terminado = true
+      corte.marcarTerminado()
       socket.end(mensaje)
       return
     }

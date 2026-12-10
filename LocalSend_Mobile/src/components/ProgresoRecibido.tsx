@@ -10,6 +10,7 @@ import { IconoArchivo } from './IconoArchivo'
 
 const FINALES: Partial<Record<ProgresoTransferencia['estado'], { texto: string; icono: LucideIcon; color: string }>> = {
   completado: { texto: 'Recibido', icono: CircleCheck, color: 'text-primary' },
+  cancelado: { texto: 'Cancelado', icono: CircleX, color: 'text-muted-foreground' },
   error: { texto: 'Interrumpido', icono: CircleX, color: 'text-destructive' }
 }
 

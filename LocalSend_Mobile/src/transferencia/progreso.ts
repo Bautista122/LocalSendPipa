@@ -27,7 +27,7 @@ export class MedidorProgreso {
   }
 
   terminar(estado: EstadoTransferencia, mensajeError?: string): void {
-    if (estado === 'completado' || estado === 'rechazado' || estado === 'error') this.cerrado = true
+    if (estado === 'completado' || estado === 'rechazado' || estado === 'error' || estado === 'cancelado') this.cerrado = true
     this.avisar(estado, mensajeError)
   }
 

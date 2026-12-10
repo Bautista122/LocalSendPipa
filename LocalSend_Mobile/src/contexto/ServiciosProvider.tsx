@@ -15,6 +15,7 @@ import { vibrarError, vibrarExito } from '../utils/vibracion'
 export interface OfertaPendiente {
   oferta: OfertaLote
   responder: (idsAceptados: string[]) => void // vacío = rechazar todo
+  descartar: () => void // la conexión se cortó mientras el diálogo estaba abierto
 }
 
 interface Servicios {
@@ -59,6 +60,7 @@ export function ServiciosProvider({ children }: { children: ReactNode }) {
   const [recepciones, setRecepciones] = useState<Record<string, ProgresoTransferencia>>({})
   const [loteRecibiendo, setLoteRecibiendo] = useState<string | null>(null)
   const lotesAvisados = useRef(new Set<string>()) // una sola alerta por lote
+  const ofertasAbiertas = useRef(new Map<string, OfertaPendiente>()) // por idLote, para cerrarlas si se corta
 
   useEffect(() => {
     cargarAjustes().then(setAjustes)
@@ -75,7 +77,10 @@ export function ServiciosProvider({ children }: { children: ReactNode }) {
 
     descubrimiento.current = new Descubrimiento(crearBeacon(ajustes), setDispositivos)
     descubrimiento.current.iniciar()
-    const detenerServidor = iniciarServidorTcp({ preguntarAlUsuario, alProgreso: actualizarProgreso }, setServidorActivo)
+    const detenerServidor = iniciarServidorTcp(
+      { preguntarAlUsuario, alProgreso: actualizarProgreso, alCancelarOferta: cerrarOferta },
+      setServidorActivo
+    )
 
     return () => {
       descubrimiento.current?.detener()
@@ -101,15 +106,28 @@ export function ServiciosProvider({ children }: { children: ReactNode }) {
       const pendiente: OfertaPendiente = {
         oferta,
         responder: async (idsAceptados) => {
+          ofertasAbiertas.current.delete(oferta.idLote)
           setOfertas((anteriores) => anteriores.filter((o) => o !== pendiente))
           if (idsAceptados.length === 0) return resolve(null)
 
           if (!carpeta.current) actualizarCarpeta(await elegirCarpeta())
           resolve(carpeta.current ? { carpeta: carpeta.current, idsAceptados } : null)
+        },
+        descartar: () => {
+          ofertasAbiertas.current.delete(oferta.idLote)
+          setOfertas((anteriores) => anteriores.filter((o) => o !== pendiente))
+          resolve(null)
         }
       }
+      ofertasAbiertas.current.set(oferta.idLote, pendiente)
       setOfertas((anteriores) => [...anteriores, pendiente])
     })
+  }
+
+  // El emisor canceló o se cortó la red con el diálogo abierto: lo cerramos
+  // (la alerta con el motivo la muestra actualizarProgreso)
+  function cerrarOferta(idLote: string): void {
+    ofertasAbiertas.current.get(idLote)?.descartar()
   }
 
   function actualizarProgreso(nuevo: ProgresoTransferencia): void {
@@ -127,7 +145,7 @@ export function ServiciosProvider({ children }: { children: ReactNode }) {
       })
     }
 
-    if (nuevo.estado === 'error') avisarInterrupcion(nuevo)
+    if (nuevo.estado === 'error' || nuevo.estado === 'cancelado') avisarInterrupcion(nuevo)
     const enCurso = nuevo.estado === 'enviando' || nuevo.estado === 'recibiendo'
 
     if (enCurso) {
@@ -141,14 +159,21 @@ export function ServiciosProvider({ children }: { children: ReactNode }) {
     else vibrarError()
   }
 
-  // Alerta cuando una transferencia se corta (por ejemplo, alguien se desconectó del Wi-Fi)
+  // Alerta cuando una transferencia se corta (se cayó el Wi-Fi, error de escritura, el otro canceló…).
+  // Una sola por lote, aunque fallen varios archivos. La clave lleva la dirección porque
+  // si te mandás algo a vos mismo, el envío y la recepción comparten idLote.
   function avisarInterrupcion(progreso: ProgresoTransferencia): void {
-    if (lotesAvisados.current.has(progreso.idLote)) return
-    lotesAvisados.current.add(progreso.idLote)
-    const accion = progreso.direccion === 'envio' ? 'el envío de' : 'la recepción de'
+    const clave = `${progreso.direccion}:${progreso.idLote}`
+    if (lotesAvisados.current.has(clave)) return
+    lotesAvisados.current.add(clave)
+    const esEnvio = progreso.direccion === 'envio'
+    const accion = esEnvio ? 'el envío de' : 'la recepción de'
+    const despues = esEnvio
+      ? 'La subida se detuvo. Tu selección sigue guardada: podés reintentar cuando la conexión vuelva.'
+      : 'El archivo incompleto se borró. Pedí que te lo vuelvan a enviar.'
     Alert.alert(
-      'Se interrumpió la transferencia',
-      `Se cortó ${accion} "${progreso.nombre}".\n\n${progreso.mensajeError ?? ''}\n\nEl archivo incompleto se borró.`
+      progreso.estado === 'cancelado' ? 'Se canceló la transferencia' : 'Se interrumpió la transferencia',
+      `Se cortó ${accion} "${progreso.nombre}".\n\n${progreso.mensajeError ?? 'Error desconocido'}\n\n${despues}`
     )
   }
 
