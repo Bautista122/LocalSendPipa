@@ -5,6 +5,7 @@ export const CANALES = {
   obtenerEstado: 'obtener-estado',
   enviarArchivos: 'enviar-archivos',
   responderOferta: 'responder-oferta',
+  cancelarLote: 'cancelar-lote',
   elegirCarpeta: 'elegir-carpeta',
   cambiarAlias: 'cambiar-alias',
   agregarIp: 'agregar-ip',

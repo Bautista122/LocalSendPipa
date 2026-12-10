@@ -2,10 +2,10 @@ import { Send, Settings, Wifi, type LucideIcon } from 'lucide-react'
 
 export type Seccion = 'recibir' | 'enviar' | 'ajustes'
 
-// Las mismas 3 secciones (con los mismos íconos) que las pestañas del celular
+// Enviar va primero porque es lo que más se usa
 const SECCIONES: { id: Seccion; texto: string; icono: LucideIcon }[] = [
-  { id: 'recibir', texto: 'Recibir', icono: Wifi },
   { id: 'enviar', texto: 'Enviar', icono: Send },
+  { id: 'recibir', texto: 'Recibir', icono: Wifi },
   { id: 'ajustes', texto: 'Ajustes', icono: Settings }
 ]
 

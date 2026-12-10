@@ -3,6 +3,8 @@ import { INTERVALO_PROGRESO_MS } from '../config/constantes'
 
 type AlActualizar = (progreso: ProgresoTransferencia) => void
 
+const ESTADOS_FINALES: EstadoTransferencia[] = ['completado', 'rechazado', 'error', 'cancelado']
+
 // Calcula %, velocidad y tiempo restante.
 // No avisa en cada chunk (serían miles por segundo y congelaría la vista):
 // avisa como máximo cada 200ms, así la barra se mueve fluida.
@@ -28,7 +30,7 @@ export class MedidorProgreso {
   }
 
   terminar(estado: EstadoTransferencia, mensajeError?: string): void {
-    if (estado === 'completado' || estado === 'rechazado' || estado === 'error') this.cerrado = true
+    if (ESTADOS_FINALES.includes(estado)) this.cerrado = true
     this.avisar(estado, mensajeError)
   }
 

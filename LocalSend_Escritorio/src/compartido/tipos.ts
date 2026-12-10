@@ -51,7 +51,8 @@ export type EstadoTransferencia =
   | 'recibiendo'
   | 'completado'
   | 'rechazado'
-  | 'error'
+  | 'cancelado' // alguno de los dos lados lo canceló a propósito
+  | 'error' // se cortó la red, se llenó el disco, etc.
 
 // Progreso de UN archivo (idTransferencia = id del archivo dentro del lote)
 export interface ProgresoTransferencia {
@@ -65,5 +66,5 @@ export interface ProgresoTransferencia {
   velocidad: number // bytes por segundo
   segundosRestantes: number
   estado: EstadoTransferencia
-  mensajeError?: string
+  mensajeError?: string // por qué se canceló o falló (se muestra tal cual)
 }

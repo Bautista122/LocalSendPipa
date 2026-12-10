@@ -62,8 +62,9 @@
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "9f95ae06-60d2-4c2d-a13a-7406aa8de513"
+        "projectId": "f7338cba-de3b-4fd9-afb2-7c9eba5a66eb"
       }
-    }
+    },
+    "owner": "pipa1221"
   }
 }

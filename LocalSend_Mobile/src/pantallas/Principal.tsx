@@ -10,7 +10,7 @@ import { Ajustes } from './Ajustes'
 // Contenedor con las 3 secciones y la barra de pestañas abajo.
 // (En el escritorio es lo mismo, pero con la barra a la izquierda.)
 export function Principal() {
-  const [seccion, setSeccion] = useState<Seccion>('recibir')
+  const [seccion, setSeccion] = useState<Seccion>('enviar')
   const margenes = useSafeAreaInsets()
   const { loteRecibiendo } = useServicios()
 

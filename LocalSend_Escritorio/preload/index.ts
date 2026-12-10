@@ -20,6 +20,9 @@ const api = {
     ipcRenderer.invoke(CANALES.enviarArchivos, idDestino, rutas),
   responderOferta: (id: string, decision: DecisionUsuario) =>
     ipcRenderer.invoke(CANALES.responderOferta, id, decision),
+  // Cancela un lote entero (todos sus archivos), sea un envío o una recepción
+  cancelarLote: (idLote: string, direccion: ProgresoTransferencia['direccion']): Promise<boolean> =>
+    ipcRenderer.invoke(CANALES.cancelarLote, idLote, direccion),
   elegirCarpeta: (): Promise<string | null> => ipcRenderer.invoke(CANALES.elegirCarpeta),
   cambiarAlias: (alias: string) => ipcRenderer.invoke(CANALES.cambiarAlias, alias),
   agregarIp: (ip: string) => ipcRenderer.invoke(CANALES.agregarIp, ip),

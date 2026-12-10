@@ -1,10 +1,9 @@
 import { useRef } from 'react'
-import { File, Loader } from 'lucide-react'
+import { FilePlus, Loader } from 'lucide-react'
 import type { Dispositivo, ProgresoTransferencia } from '../compartido/tipos'
 import { api } from '../services/api'
 import type { ArchivoSeleccionado } from '../services/seleccion'
 import { formatearBytes } from '../utils/formato'
-import { BotonOpcion } from '../components/BotonOpcion'
 import { VistaArchivo } from '../components/VistaArchivo'
 import { TarjetaDispositivo } from '../components/TarjetaDispositivo'
 import { MonitorTransferencia } from '../components/MonitorTransferencia'
@@ -21,7 +20,7 @@ interface Props {
   alLimpiarTransferencias: () => void
 }
 
-// Misma estructura que en el celular: Selección -> Dispositivos cercanos (+ progreso)
+// Misma estructura que en el celular: Archivos -> Dispositivos cercanos (+ progreso)
 export function Enviar(props: Props) {
   const { archivos, dispositivos, transferencias } = props
   const input = useRef<HTMLInputElement>(null)
@@ -35,17 +34,20 @@ export function Enviar(props: Props) {
   return (
     <div className="pantalla">
       <section className="seccion">
-        <h2>Selección</h2>
+        <h2>Archivos</h2>
         <input ref={input} type="file" multiple hidden onChange={alElegir} />
-        <div className="opciones">
-          <BotonOpcion icono={File} texto="Archivo" alTocar={() => input.current?.click()} />
-        </div>
-        <p className="texto-suave">También podés arrastrar archivos a cualquier parte de la ventana.</p>
+        <button className="boton-elegir" onClick={() => input.current?.click()}>
+          <FilePlus size={20} />
+          Elegir archivos
+        </button>
+        <p className="texto-suave">O arrastralos a cualquier parte de la ventana.</p>
 
         {archivos.length > 0 && (
           <>
             <div className="seccion__titulo">
-              <span className="texto-suave">{archivos.length} {archivos.length === 1 ? 'archivo' : 'archivos'} · {formatearBytes(archivos.reduce((s, a) => s + a.tamano, 0))}</span>
+              <span className="texto-suave">
+                {archivos.length} {archivos.length === 1 ? 'archivo' : 'archivos'} ({formatearBytes(archivos.reduce((s, a) => s + a.tamano, 0))})
+              </span>
               <button className="boton-texto" onClick={props.alLimpiar}>Limpiar</button>
             </div>
             <div className="lista">
@@ -71,7 +73,7 @@ export function Enviar(props: Props) {
         )}
 
         {dispositivos.length > 0 && archivos.length === 0 && (
-          <p className="texto-suave">Primero elegí al menos un archivo.</p>
+          <p className="texto-suave">Elegí al menos un archivo para poder enviar.</p>
         )}
 
         <AgregarPorIp />

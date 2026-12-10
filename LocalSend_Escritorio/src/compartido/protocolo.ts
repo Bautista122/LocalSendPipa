@@ -20,13 +20,18 @@ const TAMANO_CABECERA = 5 // 1 byte de tipo + 4 de largo
 //   oferta (lista de archivos) -> respuesta (cuáles se aceptan)
 //   por cada archivo aceptado: inicio-archivo -> chunks -> fin-archivo
 //   fin-lote
+//
+// "cancelar" lo puede mandar CUALQUIERA de los dos lados en CUALQUIER momento
+// (incluso mientras el otro todavía decide si acepta). Después de mandarlo, se cierra la conexión.
+//   motivo:  texto que el otro dispositivo le muestra a su usuario
+//   esError: true = fue un problema (disco lleno, archivo ilegible…); false/ausente = lo canceló una persona
 export type MensajeControl =
   | { tipo: 'oferta'; datos: OfertaLote }
   | { tipo: 'respuesta'; datos: RespuestaLote }
   | { tipo: 'inicio-archivo'; datos: { id: string } }
   | { tipo: 'fin-archivo'; datos: { id: string } }
   | { tipo: 'fin-lote'; datos: { idLote: string } }
-  | { tipo: 'cancelar'; datos: { motivo: string } }
+  | { tipo: 'cancelar'; datos: { motivo: string; esError?: boolean } }
 
 export function armarMensajeJson(mensaje: MensajeControl): Buffer {
   const contenido = Buffer.from(JSON.stringify(mensaje), 'utf-8')

@@ -19,7 +19,8 @@ export default function App() {
   const [seccion, setSeccion] = useState<Seccion>('recibir')
   const [archivos, setArchivos] = useState<ArchivoSeleccionado[]>([])
   const estado = useEstado()
-  const { enviados, recibidos, limpiarTerminadas, interrupcion, cerrarInterrupcion, loteRecibiendo } = useTransferencias()
+  const { enviados, recibidos, limpiarTerminadas, cancelar, interrupcion, cerrarInterrupcion, loteRecibiendo } =
+    useTransferencias()
   const { ofertaActual, responder } = useOfertas()
   const { modo, cambiarModo } = useTema()
 
@@ -55,6 +56,7 @@ export default function App() {
               carpeta={estado.ajustes.carpetaDescargas}
               transferencias={recibidos}
               alLimpiarTransferencias={() => limpiarTerminadas('recepcion')}
+              alCancelar={cancelar}
             />
           )}
           {seccion === 'enviar' && (
@@ -67,6 +69,7 @@ export default function App() {
               alLimpiar={() => setArchivos([])}
               alEnviar={enviarA}
               alLimpiarTransferencias={() => limpiarTerminadas('envio')}
+              alCancelar={cancelar}
             />
           )}
           {seccion === 'ajustes' && (
