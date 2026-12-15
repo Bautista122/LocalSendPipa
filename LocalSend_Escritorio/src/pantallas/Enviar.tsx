@@ -18,6 +18,7 @@ interface Props {
   alLimpiar: () => void
   alEnviar: (dispositivo: Dispositivo) => void
   alLimpiarTransferencias: () => void
+  alCancelar: (t: ProgresoTransferencia) => void
 }
 
 // Misma estructura que en el celular: Archivos -> Dispositivos cercanos (+ progreso)
@@ -79,7 +80,7 @@ export function Enviar(props: Props) {
         <AgregarPorIp />
       </section>
 
-      <MonitorTransferencia titulo="Enviados" transferencias={transferencias} alLimpiar={props.alLimpiarTransferencias} />
+      <MonitorTransferencia titulo="Enviados" transferencias={transferencias} alLimpiar={props.alLimpiarTransferencias} alCancelar={props.alCancelar} />
     </div>
   )
 }

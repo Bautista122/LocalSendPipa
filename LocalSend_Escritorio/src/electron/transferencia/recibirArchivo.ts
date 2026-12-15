@@ -164,12 +164,16 @@ export function atenderConexion(socket: net.Socket, opciones: OpcionesRecepcion)
     if (!actual) return
     const terminado = actual
     actual = null
+    // Si la conexión quedó pausada porque el disco iba lento, la reanudamos acá:
+    // después de end() el archivo ya no emite 'drain' y quedaría trabada para siempre
+    socket.resume()
 
     terminado.escritura.end((errorAlCerrar?: Error | null) => {
       const descartar = (motivo: string): void => {
         fs.rm(terminado.rutaParcial, { force: true }, () => {})
         reservadas.delete(terminado.ruta)
         terminado.medidor.terminar('error', motivo)
+        confirmar(terminado.datos.id, motivo)
       }
 
       if (errorAlCerrar) return descartar(`No se pudo guardar el archivo: ${motivoDeError(errorAlCerrar)}`)
@@ -181,8 +185,14 @@ export function atenderConexion(socket: net.Socket, opciones: OpcionesRecepcion)
         if (error) return descartar(`No se pudo guardar el archivo: ${motivoDeError(error)}`)
         reservadas.delete(terminado.ruta)
         terminado.medidor.terminar('completado')
+        confirmar(terminado.datos.id)
       })
     })
+  }
+
+  // Le avisamos al emisor si el archivo quedó guardado (o por qué no)
+  function confirmar(id: string, error?: string): void {
+    if (corte.activo && !socket.destroyed) socket.write(armarMensajeJson({ tipo: 'recibido', datos: { id, error } }))
   }
 
   function terminarLote(): void {

@@ -10,10 +10,11 @@ interface Props {
   carpeta: string
   transferencias: ProgresoTransferencia[] // solo lo que se está RECIBIENDO
   alLimpiarTransferencias: () => void
+  alCancelar: (t: ProgresoTransferencia) => void
 }
 
 // Muestra quién sos en la red y si estás listo para recibir (igual que en el celular).
-export function Recibir({ alias, ip, servidorActivo, carpeta, transferencias, alLimpiarTransferencias }: Props) {
+export function Recibir({ alias, ip, servidorActivo, carpeta, transferencias, alLimpiarTransferencias, alCancelar }: Props) {
   return (
     <div className="pantalla pantalla--centrada">
       <LogoAnimado activo={servidorActivo} />
@@ -32,7 +33,7 @@ export function Recibir({ alias, ip, servidorActivo, carpeta, transferencias, al
 
       {/* El progreso de lo que llega se ve acá (lo que enviás se ve en "Enviar") */}
       <div className="recibir__monitor">
-        <MonitorTransferencia titulo="Recibiendo" transferencias={transferencias} alLimpiar={alLimpiarTransferencias} />
+        <MonitorTransferencia titulo="Recibiendo" transferencias={transferencias} alLimpiar={alLimpiarTransferencias} alCancelar={alCancelar} />
       </div>
     </div>
   )

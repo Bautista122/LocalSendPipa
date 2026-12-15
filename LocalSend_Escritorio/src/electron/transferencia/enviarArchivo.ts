@@ -5,7 +5,7 @@ import type { ArchivoDeLote, Dispositivo, OfertaLote, ProgresoTransferencia, Rem
 import { LectorDeSobres, armarMensajeChunk, armarMensajeJson } from '../../compartido/protocolo'
 import { generarId } from '../../compartido/alias'
 import { tipoMimePorNombre } from '../../compartido/tiposMime'
-import { TAMANO_CHUNK, TIEMPO_ESPERA_RESPUESTA_MS, TIEMPO_INACTIVIDAD_MS } from '../config/constantes'
+import { TAMANO_CHUNK, TIEMPO_CONFIRMACION_MS, TIEMPO_ESPERA_RESPUESTA_MS, TIEMPO_INACTIVIDAD_MS } from '../config/constantes'
 import { MedidorProgreso } from './progreso'
 import { Corte, avisarYCerrar } from './corte'
 import { ErrorConAviso, errorConCodigo, motivoDeError } from './errores'
@@ -60,7 +60,7 @@ export async function enviarLote({ rutas, destino, remitente, alProgreso }: Dato
     // Si se cae nuestra red a mitad de camino, la subida se corta enseguida (sin esperar el timeout)
     corte.vigilarRed(() => avisarYCerrar(s, `A ${remitente.alias} se le desconectó la red`, true))
 
-    const respuesta = escucharAlReceptor(s, corte)
+    const { respuesta, confirmacion } = escucharAlReceptor(s, corte)
     s.write(armarMensajeJson({ tipo: 'oferta', datos: oferta }))
 
     // HANDSHAKE: el envío se detiene acá hasta que el receptor acepte o rechace.
@@ -84,7 +84,13 @@ export async function enviarLote({ rutas, destino, remitente, alProgreso }: Dato
       }
       s.write(armarMensajeJson({ tipo: 'inicio-archivo', datos: { id: archivo.id } }))
       await enviarPorChunks(s, archivo, corte)
+      // No damos el archivo por enviado hasta que el receptor confirme que lo guardó entero
+      const confirmado = confirmacion(archivo.id)
       s.write(armarMensajeJson({ tipo: 'fin-archivo', datos: { id: archivo.id } }))
+      s.setTimeout(TIEMPO_CONFIRMACION_MS)
+      const falla = await corte.esperar(confirmado)
+      if (falla) throw new ErrorConAviso(`El otro dispositivo no pudo guardar el archivo: ${falla}`, falla)
+      s.setTimeout(TIEMPO_INACTIVIDAD_MS)
       archivo.medidor.terminar('completado')
     }
 
@@ -150,8 +156,11 @@ function conectar(destino: Dispositivo): Promise<net.Socket> {
 
 // Escucha al receptor durante TODA la conexión (no solo en el handshake):
 // así nos enteramos si cancela a mitad de camino, y por qué.
-function escucharAlReceptor(socket: net.Socket, corte: Corte): Promise<RespuestaLote> {
-  return new Promise((resolve, reject) => {
+function escucharAlReceptor(socket: net.Socket, corte: Corte) {
+  const confirmaciones = new Map<string, (error?: string) => void>()
+  const confirmacion = (id: string): Promise<string | undefined> => new Promise((r) => confirmaciones.set(id, r))
+
+  const respuesta = new Promise<RespuestaLote>((resolve, reject) => {
     const limite = setTimeout(
       () => reject(new ErrorConAviso('El otro dispositivo no respondió a tiempo', 'Se agotó el tiempo para responder la solicitud')),
       TIEMPO_ESPERA_RESPUESTA_MS
@@ -163,6 +172,7 @@ function escucharAlReceptor(socket: net.Socket, corte: Corte): Promise<Respuesta
           clearTimeout(limite)
           resolve(mensaje.datos)
         }
+        if (mensaje.tipo === 'recibido') confirmaciones.get(mensaje.datos.id)?.(mensaje.datos.error)
         if (mensaje.tipo === 'cancelar') {
           clearTimeout(limite)
           corte.cortar(mensaje.datos.motivo, mensaje.datos.esError ? 'error' : 'cancelado')
@@ -185,6 +195,8 @@ function escucharAlReceptor(socket: net.Socket, corte: Corte): Promise<Respuesta
       corte.cortarPorRed() // si ya había un motivo (cancelación) o terminó bien, no hace nada
     })
   })
+
+  return { respuesta, confirmacion }
 }
 
 // STREAMS: createReadStream lee el archivo de a TAMANO_CHUNK.

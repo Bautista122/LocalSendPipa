@@ -1,4 +1,4 @@
-import { View } from 'react-native'
+import { Pressable, View } from 'react-native'
 import { CircleCheck, CircleX, type LucideIcon } from 'lucide-react-native'
 import { Text } from '@/components/ui/text'
 import { Icon } from '@/components/ui/icon'
@@ -7,6 +7,7 @@ import type { ProgresoTransferencia } from '../compartido/tipos'
 import { tipoMimePorNombre } from '../compartido/tiposMime'
 import { formatearBytes, formatearTiempo, formatearVelocidad } from '../utils/formato'
 import { IconoArchivo } from './IconoArchivo'
+import { useServicios } from '../contexto/ServiciosProvider'
 
 const FINALES: Partial<Record<ProgresoTransferencia['estado'], { texto: string; icono: LucideIcon; color: string }>> = {
   completado: { texto: 'Listo', icono: CircleCheck, color: 'text-primary' },
@@ -23,6 +24,7 @@ const EN_CURSO: Partial<Record<ProgresoTransferencia['estado'], string>> = {
 
 // Una fila de progreso: se usa en "Recibir" (lo que llega) y en "Enviar" (lo que mandaste).
 export function FilaProgreso({ progreso: p }: { progreso: ProgresoTransferencia }) {
+  const { cancelar } = useServicios()
   const final = FINALES[p.estado]
   const enCurso = p.estado === 'enviando' || p.estado === 'recibiendo'
 
@@ -56,6 +58,12 @@ export function FilaProgreso({ progreso: p }: { progreso: ProgresoTransferencia 
       </View>
 
       {p.mensajeError && <Text className="text-sm text-destructive">{p.mensajeError}</Text>}
+
+      {(enCurso || p.estado === 'esperando') && (
+        <Pressable onPress={() => cancelar(p)} hitSlop={8} className="self-end">
+          <Text className="text-sm font-medium text-destructive">Cancelar</Text>
+        </Pressable>
+      )}
     </View>
   )
 }

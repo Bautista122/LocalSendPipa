@@ -4,8 +4,9 @@ import { Buffer } from 'buffer'
 import type { Dispositivo, OfertaLote, ProgresoTransferencia, Remitente, RespuestaLote } from '../compartido/tipos'
 import { LectorDeSobres, armarMensajeChunk, armarMensajeJson } from '../compartido/protocolo'
 import { generarId } from '../compartido/alias'
-import { TAMANO_CHUNK, TIEMPO_ESPERA_RESPUESTA_MS, TIEMPO_INACTIVIDAD_MS } from '../config/constantes'
+import { TAMANO_CHUNK, TIEMPO_CONFIRMACION_MS, TIEMPO_ESPERA_RESPUESTA_MS, TIEMPO_INACTIVIDAD_MS } from '../config/constantes'
 import { MedidorProgreso } from './progreso'
+import { registrarLote } from './activas'
 import { Corte, avisarYCerrar } from './corte'
 import { ErrorConAviso, errorConCodigo, motivoDeError } from './errores'
 
@@ -62,15 +63,26 @@ export async function enviarLote({ archivos, destino, remitente, alProgreso }: D
 
   const corte = new Corte()
   let socket: Socket | null = null
+
+  // Botón "Cancelar" de la pantalla
+  const desregistrar = registrarLote('envio', idLote, () => {
+    if (!corte.activo) return
+    corte.cortar('Cancelaste el envío', 'cancelado')
+    avisarYCerrar(socket, `${remitente.alias} canceló el envío`, false)
+  })
+
   try {
     conId.forEach((a) => a.medidor.terminar('esperando'))
-    socket = await corte.esperar(conectar(destino))
+    const conexion = conectar(destino)
+    // Si cancelan mientras se conecta, la conexión que llega tarde se cierra sola
+    conexion.then((s) => !corte.activo && s.destroy(), () => {})
+    socket = await corte.esperar(conexion)
     const s = socket
 
     // Desde que hay conexión vigilamos el Wi-Fi: si se cae, se corta todo al instante con un mensaje claro
     corte.vigilarWifi(() => avisarYCerrar(s, 'Al otro dispositivo se le cortó el Wi-Fi'))
 
-    const respuesta = escucharAlReceptor(s, corte)
+    const { respuesta, confirmacion } = escucharAlReceptor(s, corte)
     s.write(armarMensajeJson({ tipo: 'oferta', datos: oferta }))
 
     // HANDSHAKE: no mandamos ni un byte hasta que el otro acepte.
@@ -88,7 +100,13 @@ export async function enviarLote({ archivos, destino, remitente, alProgreso }: D
       }
       s.write(armarMensajeJson({ tipo: 'inicio-archivo', datos: { id: archivo.id } }))
       await enviarPorChunks(s, archivo.uri, archivo.medidor, corte)
+      // No damos el archivo por enviado hasta que el receptor confirme que lo guardó entero
+      const confirmado = confirmacion(archivo.id)
       s.write(armarMensajeJson({ tipo: 'fin-archivo', datos: { id: archivo.id } }))
+      s.setTimeout(TIEMPO_CONFIRMACION_MS)
+      const falla = await corte.esperar(confirmado)
+      if (falla) throw new ErrorConAviso(`El otro dispositivo no pudo guardar el archivo: ${falla}`, falla)
+      s.setTimeout(TIEMPO_INACTIVIDAD_MS)
       archivo.medidor.terminar('completado')
       completados.add(archivo.uri)
     }
@@ -106,6 +124,8 @@ export async function enviarLote({ archivos, destino, remitente, alProgreso }: D
     }
     // Los que no llegaron a completarse quedan en error (o cancelados), con el motivo real
     conId.forEach((a) => a.medidor.terminarSiSigueAbierto(corte.tipo, corte.motivo ?? undefined))
+  } finally {
+    desregistrar()
   }
   return completados
 }
@@ -131,8 +151,11 @@ function conectar(destino: Dispositivo): Promise<Socket> {
 
 // Escucha al receptor durante TODA la conexión (no solo en el handshake):
 // así nos enteramos si cancela o falla a mitad de camino, y por qué.
-function escucharAlReceptor(socket: Socket, corte: Corte): Promise<RespuestaLote> {
-  return new Promise((resolve, reject) => {
+function escucharAlReceptor(socket: Socket, corte: Corte) {
+  const confirmaciones = new Map<string, (error?: string) => void>()
+  const confirmacion = (id: string): Promise<string | undefined> => new Promise((r) => confirmaciones.set(id, r))
+
+  const respuesta = new Promise<RespuestaLote>((resolve, reject) => {
     const limite = setTimeout(
       () => reject(new ErrorConAviso('El otro dispositivo no respondió a tiempo', 'Se agotó el tiempo para responder la solicitud')),
       TIEMPO_ESPERA_RESPUESTA_MS
@@ -144,6 +167,7 @@ function escucharAlReceptor(socket: Socket, corte: Corte): Promise<RespuestaLote
           clearTimeout(limite)
           resolve(mensaje.datos)
         }
+        if (mensaje.tipo === 'recibido') confirmaciones.get(mensaje.datos.id)?.(mensaje.datos.error)
         if (mensaje.tipo === 'cancelar') {
           clearTimeout(limite)
           corte.cortar(mensaje.datos.motivo, mensaje.datos.esError ? 'error' : 'cancelado')
@@ -173,6 +197,8 @@ function escucharAlReceptor(socket: Socket, corte: Corte): Promise<RespuestaLote
       corte.cortarPorRed() // si ya había un motivo (Wi-Fi caído, cancelación) o terminó bien, no hace nada
     })
   })
+
+  return { respuesta, confirmacion }
 }
 
 // CHUNKING: abrimos el archivo y leemos de a 64KB con readBytes().

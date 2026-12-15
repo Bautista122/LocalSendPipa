@@ -16,7 +16,7 @@ type Etapa = 'enviando' | 'terminado' | 'fallo'
 export function Envio() {
   const router = useRouter()
   const { idDestino } = useLocalSearchParams<{ idDestino: string }>()
-  const { ajustes, dispositivos, actualizarProgreso } = useServicios()
+  const { ajustes, dispositivos, actualizarProgreso, cancelar } = useServicios()
   const { archivos } = useSeleccion()
 
   const [progresos, setProgresos] = useState<Record<string, ProgresoTransferencia>>({}) // por uri
@@ -27,6 +27,9 @@ export function Envio() {
   const destino = dispositivos.find((d) => d.id === idDestino)
   // Por qué se cortó la subida (Wi-Fi caído, el otro canceló, error de lectura…)
   const motivoCorte = Object.values(progresos).find((p) => p.estado === 'error' || p.estado === 'cancelado')?.mensajeError
+
+  // Algún archivo del lote que todavía se esté enviando (o esperando que acepten)
+  const enCurso = Object.values(progresos).find((p) => p.estado === 'enviando' || p.estado === 'esperando')
 
   useEffect(() => {
     if (!destino || !ajustes) {
@@ -72,6 +75,12 @@ export function Envio() {
       {archivos.map((archivo) => (
         <MiniaturaProgreso key={archivo.uri} archivo={archivo} progreso={progresos[archivo.uri] ?? null} />
       ))}
+
+      {etapa === 'enviando' && enCurso && (
+        <Button variant="outline" onPress={() => cancelar(enCurso)}>
+          <Text>Cancelar envío</Text>
+        </Button>
+      )}
 
       {etapa === 'fallo' && (
         <View className="gap-3">

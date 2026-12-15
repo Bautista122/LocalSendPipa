@@ -2,6 +2,8 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { Alert } from 'react-native'
 import type { Beacon, Dispositivo, OfertaLote, ProgresoTransferencia } from '../compartido/tipos'
 import type { DecisionRecepcion } from '../transferencia/recibirArchivo'
+import { cancelarLote } from '../transferencia/activas'
+import { limpiarParciales } from '../transferencia/parciales'
 import { Descubrimiento } from '../red/descubrimiento'
 import { iniciarServidorTcp } from '../red/servidorTcp'
 import { escucharCambiosDeWifi } from '../red/wifi'
@@ -33,6 +35,7 @@ interface Servicios {
   limpiarRecepciones: () => void
   loteRecibiendo: string | null // cambia cuando empieza a llegar un lote nuevo
   cambiarCarpeta: () => Promise<void>
+  cancelar: (progreso: ProgresoTransferencia) => void
   actualizarProgreso: (progreso: ProgresoTransferencia) => void
   cambiarAlias: (alias: string) => Promise<void>
   agregarIp: (ip: string) => void
@@ -63,6 +66,7 @@ export function ServiciosProvider({ children }: { children: ReactNode }) {
   const ofertasAbiertas = useRef(new Map<string, OfertaPendiente>()) // por idLote, para cerrarlas si se corta
 
   useEffect(() => {
+    limpiarParciales()
     cargarAjustes().then(setAjustes)
     obtenerCarpetaGuardada().then(actualizarCarpeta)
     return escucharCambiosDeWifi((hayWifi, nuevaIp) => {
@@ -177,6 +181,12 @@ export function ServiciosProvider({ children }: { children: ReactNode }) {
     )
   }
 
+  // Cancela todo el lote. Como lo canceló el propio usuario, no le mostramos la alerta.
+  function cancelar(t: ProgresoTransferencia): void {
+    lotesAvisados.current.add(`${t.direccion}:${t.idLote}`)
+    cancelarLote(t.direccion, t.idLote)
+  }
+
   function limpiarEnvios(): void {
     setEnvios((anteriores) =>
       Object.fromEntries(Object.entries(anteriores).filter(([, e]) => e.estado === 'enviando' || e.estado === 'esperando'))
@@ -205,7 +215,7 @@ export function ServiciosProvider({ children }: { children: ReactNode }) {
     <ContextoServicios.Provider
       value={{
         ajustes, enWifi, dispositivos, progreso, ofertaPendiente: ofertas[0] ?? null,
-        carpetaRecibidos, servidorActivo, cambiarCarpeta,
+        carpetaRecibidos, servidorActivo, cambiarCarpeta, cancelar,
         recepciones: Object.values(recepciones), limpiarRecepciones, loteRecibiendo,
         ip, envios: Object.values(envios), limpiarEnvios, actualizarProgreso, cambiarAlias, agregarIp
       }}
