@@ -18,3 +18,6 @@ export const TIEMPO_ESPERA_RESPUESTA_MS = 60_000
 // Si una transferencia pasa este tiempo sin mover ni un byte, la damos por cortada.
 // Hace falta porque si se cae el Wi-Fi, TCP no siempre avisa: el socket queda "colgado" para siempre.
 export const TIEMPO_INACTIVIDAD_MS = 10_000
+
+// Cuánto esperamos a que el receptor confirme que guardó el archivo
+export const TIEMPO_CONFIRMACION_MS = 30_000

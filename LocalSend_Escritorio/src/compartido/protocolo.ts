@@ -18,7 +18,7 @@ const TAMANO_CABECERA = 5 // 1 byte de tipo + 4 de largo
 
 // Orden de los mensajes en un envío:
 //   oferta (lista de archivos) -> respuesta (cuáles se aceptan)
-//   por cada archivo aceptado: inicio-archivo -> chunks -> fin-archivo
+//   por cada archivo aceptado: inicio-archivo -> chunks -> fin-archivo -> recibido (lo contesta el receptor)
 //   fin-lote
 //
 // "cancelar" lo puede mandar CUALQUIERA de los dos lados en CUALQUIER momento
@@ -31,6 +31,7 @@ export type MensajeControl =
   | { tipo: 'inicio-archivo'; datos: { id: string } }
   | { tipo: 'fin-archivo'; datos: { id: string } }
   | { tipo: 'fin-lote'; datos: { idLote: string } }
+  | { tipo: 'recibido'; datos: { id: string; error?: string } } // error = llegó pero no se pudo guardar
   | { tipo: 'cancelar'; datos: { motivo: string; esError?: boolean } }
 
 export function armarMensajeJson(mensaje: MensajeControl): Buffer {

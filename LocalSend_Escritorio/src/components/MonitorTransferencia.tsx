@@ -10,6 +10,7 @@ const ESTADOS: Record<EstadoTransferencia, { texto: string; icono?: LucideIcon; 
   recibiendo: { texto: 'Recibiendo', icono: ArrowDown },
   completado: { texto: 'Listo', icono: CircleCheck, clase: 'texto-primario' },
   rechazado: { texto: 'No aceptado', icono: CircleX, clase: 'texto-suave' },
+  cancelado: { texto: 'Cancelado', icono: CircleX, clase: 'texto-suave' },
   error: { texto: 'Error', icono: CircleX, clase: 'texto-error' }
 }
 
@@ -17,9 +18,10 @@ interface Props {
   titulo: string
   transferencias: ProgresoTransferencia[]
   alLimpiar: () => void
+  alCancelar: (t: ProgresoTransferencia) => void
 }
 
-export function MonitorTransferencia({ titulo, transferencias, alLimpiar }: Props) {
+export function MonitorTransferencia({ titulo, transferencias, alLimpiar, alCancelar }: Props) {
   if (transferencias.length === 0) return null
 
   return (
@@ -29,13 +31,13 @@ export function MonitorTransferencia({ titulo, transferencias, alLimpiar }: Prop
         <button className="boton-texto" onClick={alLimpiar}>Limpiar terminadas</button>
       </div>
       <div className="lista">
-        {transferencias.map((t) => <FilaTransferencia key={t.idTransferencia} transferencia={t} />)}
+        {transferencias.map((t) => <FilaTransferencia key={t.idTransferencia} transferencia={t} alCancelar={alCancelar} />)}
       </div>
     </section>
   )
 }
 
-function FilaTransferencia({ transferencia: t }: { transferencia: ProgresoTransferencia }) {
+function FilaTransferencia({ transferencia: t, alCancelar }: { transferencia: ProgresoTransferencia; alCancelar: Props['alCancelar'] }) {
   const estado = ESTADOS[t.estado]
   const IconoEstado = estado.icono
   const enCurso = t.estado === 'enviando' || t.estado === 'recibiendo'
@@ -63,6 +65,10 @@ function FilaTransferencia({ transferencia: t }: { transferencia: ProgresoTransf
       </div>
 
       {t.mensajeError && <p className="texto-error">{t.mensajeError}</p>}
+
+      {(enCurso || t.estado === 'esperando') && (
+        <button className="boton-texto" onClick={() => alCancelar(t)}>Cancelar</button>
+      )}
     </div>
   )
 }

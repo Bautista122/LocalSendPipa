@@ -94,6 +94,8 @@ function iniciarServicios(): Descubrimiento {
     {
       carpetaDestino: () => obtenerAjustes().carpetaDescargas,
       preguntarAlUsuario,
+      // Si el emisor cancela o se corta mientras decidimos, cerramos el diálogo y la notificación
+      alCancelarOferta: (idLote) => resolverOferta(idLote, { idsAceptados: [] }),
       alProgreso: (progreso) => enviarAVista(CANALES.progresoActualizado, progreso)
     },
     (activo) => {

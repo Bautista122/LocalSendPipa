@@ -6,6 +6,8 @@ import { LectorDeSobres, armarMensajeJson, type MensajeControl } from '../compar
 import { tipoMimeFinal } from '../compartido/tiposMime'
 import { crearArchivoEnCarpeta } from '../services/carpetaRecibidos'
 import { MedidorProgreso } from './progreso'
+import { registrarLote } from './activas'
+import { anotarParcial, olvidarParcial } from './parciales'
 import { EscritorPorPartes } from './escritorPorPartes'
 import { TIEMPO_INACTIVIDAD_MS } from '../config/constantes'
 import { Corte, avisarYCerrar, type TipoCorte } from './corte'
@@ -43,6 +45,7 @@ export function atenderConexion(socket: Socket, opciones: OpcionesRecepcion): vo
   let carpeta: Directory | null = null
   let actual: ArchivoEnCurso | null = null
   let esperandoDecision = false
+  let desregistrar = (): void => {}
 
   const lector = new LectorDeSobres({
     alRecibirJson: (mensaje) => procesarControl(mensaje),
@@ -89,6 +92,8 @@ export function atenderConexion(socket: Socket, opciones: OpcionesRecepcion): vo
 
   async function recibirOferta(datos: OfertaLote): Promise<void> {
     oferta = datos
+    // Botón "Cancelar" de la pantalla
+    desregistrar = registrarLote('recepcion', datos.idLote, cancelarDesdeAca)
     // NO pausamos el socket mientras el usuario decide: el emisor no manda datos
     // hasta tener respuesta, pero sí puede mandar "cancelar", y nos tiene que llegar.
     esperandoDecision = true
@@ -116,6 +121,7 @@ export function atenderConexion(socket: Socket, opciones: OpcionesRecepcion): vo
     try {
       const nombre = limpiarNombre(datos.nombre)
       const archivo = crearArchivoEnCarpeta(carpeta, nombre, tipoMimeFinal(datos.tipoMime, nombre))
+      anotarParcial(archivo.uri) // si la app se cierra ahora, se borra al volver a abrirla
       actual = { datos, archivo, escritura: new EscritorPorPartes(archivo), medidor, bytesRecibidos: 0 }
     } catch (error) {
       const motivo = motivoDeError(error)
@@ -146,7 +152,9 @@ export function atenderConexion(socket: Socket, opciones: OpcionesRecepcion): vo
       terminado.escritura!.terminar() // escribe el último bloque que quedó en memoria
     } catch (error) {
       borrar(terminado.archivo)
-      terminado.medidor.terminar('error', `No se pudo guardar el archivo: ${motivoDeError(error)}`)
+      const motivo = `No se pudo guardar el archivo: ${motivoDeError(error)}`
+      terminado.medidor.terminar('error', motivo)
+      confirmar(terminado.datos.id, motivo)
       return
     }
 
@@ -154,9 +162,17 @@ export function atenderConexion(socket: Socket, opciones: OpcionesRecepcion): vo
     if (terminado.bytesRecibidos !== terminado.datos.tamano) {
       borrar(terminado.archivo)
       terminado.medidor.terminar('error', 'El archivo llegó incompleto')
+      confirmar(terminado.datos.id, 'El archivo llegó incompleto')
       return
     }
     terminado.medidor.terminar('completado')
+    // Primero lo sacamos de la lista de incompletos y recién después confirmamos
+    void olvidarParcial(terminado.archivo!.uri).then(() => confirmar(terminado.datos.id))
+  }
+
+  // Le avisamos al emisor si el archivo quedó guardado (o por qué no)
+  function confirmar(id: string, error?: string): void {
+    if (corte.activo && !socket.destroyed) socket.write(armarMensajeJson({ tipo: 'recibido', datos: { id, error } }))
   }
 
   function terminarLote(): void {
@@ -179,6 +195,13 @@ export function atenderConexion(socket: Socket, opciones: OpcionesRecepcion): vo
     socket.setTimeout(TIEMPO_INACTIVIDAD_MS)
   }
 
+  function cancelarDesdeAca(): void {
+    if (!corte.activo) return
+    corte.cortar('Cancelaste la recepción', 'cancelado')
+    descartarActual('cancelado', 'Cancelaste la recepción')
+    avisarYCerrar(socket, 'El otro dispositivo canceló la recepción', false)
+  }
+
   // Falló algo de ESTE lado (sin espacio, sin permisos…): cortamos y le contamos al emisor por qué
   function fallarLocal(motivoLocal: string, motivoParaElOtro: string): void {
     if (!corte.activo) return
@@ -197,6 +220,7 @@ export function atenderConexion(socket: Socket, opciones: OpcionesRecepcion): vo
   }
 
   function alCerrarse(): void {
+    desregistrar()
     if (corte.terminado) return
     corte.cortarPorRed() // si ya había un motivo (Wi-Fi caído, cancelación…) lo respeta
     const motivo = corte.motivo ?? 'Se perdió la conexión. Pedí que te lo vuelvan a enviar.'
@@ -220,6 +244,7 @@ export function atenderConexion(socket: Socket, opciones: OpcionesRecepcion): vo
 function borrar(archivo: File | null): void {
   try {
     if (archivo?.exists) archivo.delete()
+    if (archivo) void olvidarParcial(archivo.uri)
   } catch {
     // si no se puede borrar, no rompemos la app por eso
   }
